@@ -2,6 +2,14 @@
 
 A lightweight Streamlit app that performs real-time defect detection on batch images using Azure OpenAI (GPT‑4o family). Images are uploaded, placed into the `proccessing` folder, inspected one-by-one, and then moved to either `error` (defects found) or `passed` (no defects). The UI shows live inspection status, previews, and folder counts.
 
+```mermaid
+flowchart LR
+  A[Upload Image] --> B[proccessing]
+  B --> C{Azure OpenAI GPT-5 Vision}
+  C -->|Pass| D[passed]
+  C -->|Fail| E[error]
+```
+  
 ## Features
 
 - Batch upload images via web UI (drag & drop)
@@ -51,6 +59,7 @@ Recommended setup using a virtual environment and pip.
 1) Create and activate a virtual environment
 
 ```pwsh
+python -m venv .venv 
 .\.venv\Scripts\Activate.ps1
 ```
 

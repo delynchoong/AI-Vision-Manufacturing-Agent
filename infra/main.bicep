@@ -32,6 +32,22 @@ var tags = {
   environment: 'dev'
 }
 
+@description('Enable system-assigned managed identity for the Web App (recommended for future Key Vault / Storage access).')
+param enableManagedIdentity bool = false
+
+@description('If true, disable local auth (keys) on Azure OpenAI (forces AAD / MSI usage). Only set true after identity-based auth is wired up.')
+param disableOpenAiLocalAuth bool = false
+
+@description('If true, disable public network access on the Storage Account (requires private endpoints / trusted services).')
+param restrictStoragePublicNetwork bool = false
+
+@description('If false, shared key access to Storage is disabled (forces Azure AD auth). Leave true until app switched to MSI + RBAC.')
+param allowStorageSharedKey bool = true
+
+@description('Optional custom startup command for the Web App (Linux). Example: python -m streamlit run app.py --server.port=8501 . Leave blank for default.')
+@minLength(0)
+param webAppStartupCommand string = ''
+
 // Storage Account
 resource stg 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   name: storageAccountName
@@ -44,23 +60,26 @@ resource stg 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     allowBlobPublicAccess: false
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: restrictStoragePublicNetwork ? 'Disabled' : 'Enabled'
+    // When allowStorageSharedKey = false, enforce AAD only (Shared Key + SAS disallowed)
+    allowSharedKeyAccess: allowStorageSharedKey
   }
   tags: tags
 }
 
 // Blob service + container for images (optional container to store uploaded images)
 resource stgBlob 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
-  name: '${stg.name}/default'
+  name: 'default'
+  parent: stg
   properties: {}
 }
 
 resource imagesContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
-  name: '${stg.name}/default/images'
+  name: 'images'
+  parent: stgBlob
   properties: {
     publicAccess: 'None'
   }
-  dependsOn: [ stgBlob ]
 }
 
 // Azure OpenAI (Cognitive Services)
@@ -74,7 +93,7 @@ resource aoai 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
   properties: {
     publicNetworkAccess: 'Enabled'
     // Disable local auth if you plan to use managed identity exclusively
-    // disableLocalAuth: true
+    disableLocalAuth: disableOpenAiLocalAuth
   }
   tags: tags
 }
@@ -99,11 +118,17 @@ resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
 resource app 'Microsoft.Web/sites@2024-04-01' = {
   name: '${namePrefix}-app'
   location: location
+  // Optional system-assigned managed identity
+  identity: enableManagedIdentity ? {
+    type: 'SystemAssigned'
+  } : null
   properties: {
     httpsOnly: true
     serverFarmId: plan.id
     siteConfig: {
       linuxFxVersion: pythonVersion
+      // Custom startup for Streamlit if provided; App Service default entry may not auto-run streamlit
+      appCommandLine: empty(webAppStartupCommand) ? null : webAppStartupCommand
       appSettings: [
         { name: 'WEBSITES_PORT', value: string(streamlitPort) }
         { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: '1' }
@@ -126,3 +151,10 @@ output storageBlobEndpoint string = stg.properties.primaryEndpoints.blob
 output azureOpenAiEndpoint string = aoai.properties.endpoint
 output appServiceName string = app.name
 output appServiceDefaultHost string = app.properties.defaultHostName
+@description('Principal ID of the Web App system-assigned identity (if enabled).')
+output webAppPrincipalId string = enableManagedIdentity ? app.identity.principalId : ''
+
+// Notes / Next Steps:
+// - To lock down networking further, add private endpoints for Storage and set aoai.properties.publicNetworkAccess = 'Disabled' after configuring VNet / endpoints.
+// - Consider adding a Log Analytics workspace + Diagnostic Settings for Web App & OpenAI for observability.
+// - For production scaling, parameterize plan capacity or move to container-based deployment (Azure Container Apps) if Streamlit concurrency is a concern.
