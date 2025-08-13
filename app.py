@@ -86,9 +86,9 @@ else:
                 result = analyze_image(img_path)
                 results.append((img_path, result))
                 if result.annotated_image:
-                    st.image(result.annotated_image, use_column_width=True)
+                    st.image(result.annotated_image, use_container_width=True)
                 else:
-                    st.image(Image.open(img_path), use_column_width=True)
+                    st.image(Image.open(img_path), use_container_width=True)
                 st.write(
                     f"Defect: {'Yes' if result.defect else 'No'}  |  Confidence: {result.confidence:.2f}  |  {result.reason}"
                 )
@@ -113,9 +113,9 @@ c1, c2 = st.columns(2)
 with c1:
     st.subheader("Passed gallery (latest)")
     for p in list_images(PASSED_DIR, limit=12):
-        st.image(str(p), caption=p.name, use_column_width=True)
+        st.image(str(p), caption=p.name, use_container_width=True)
 
 with c2:
     st.subheader("Error gallery (latest)")
     for p in list_images(ERROR_DIR, limit=12):
-        st.image(str(p), caption=p.name, use_column_width=True)
+        st.image(str(p), caption=p.name, use_container_width=True)

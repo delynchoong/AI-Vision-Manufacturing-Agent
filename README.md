@@ -10,6 +10,7 @@ A lightweight Streamlit app that performs real-time defect detection on batch im
 - Images automatically routed to `error` (red) or `passed`
 - Folder counters + quick gallery previews
 - Safe fallback (no API key): runs in mock mode for demos
+![alt text](image.png)
 
 ## Project structure
 
@@ -45,10 +46,11 @@ MOCK_MODE=0
 
 ## Install and run
 
-1) Create and activate a virtual environment (optional but recommended)
+Recommended setup using a virtual environment and pip.
+
+1) Create and activate a virtual environment
 
 ```pwsh
-python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
@@ -58,9 +60,10 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-1) Run the app
+1) Run the Streamlit app
 
 ```pwsh
+# If Streamlit is not on PATH, use the venv Python:
 streamlit run app.py
 ```
 
@@ -86,3 +89,105 @@ Then open the local URL shown (usually <http://localhost:8501>). Drag and drop i
 ## License
 
 MIT
+
+---
+
+## Deploying to Azure (App Service + Azure OpenAI + Storage)
+
+This repo includes an `infra/main.bicep` template that provisions:
+
+- Azure OpenAI (Cognitive Services) account (kind: OpenAI)
+- Azure Storage Account (with a private Blob container `images`)
+- Linux App Service Plan and a Web App configured for Python and Streamlit
+
+### Prereqs
+
+- Azure CLI logged in and the target subscription selected
+- A resource group exists, e.g. `rg-vision-dev` in `eastus` (ensure OpenAI is available in your region)
+
+### Deploy
+
+```pwsh
+# Deploy using Azure Developer CLI (azd)
+
+# 1. Initialize the project (if not already done)
+azd init
+
+# 2. Provision Azure resources using the Bicep template
+azd provision
+
+# 3. (Optional) Deploy your application code
+azd deploy
+```
+
+This will use the `infra/main.bicep` template to provision all required Azure resources. Follow the prompts to select your subscription and resource group, or use `azd env set` to preconfigure environment variables. After provisioning, outputs will include the App Service host name and Azure OpenAI endpoint.
+
+Outputs include the App Service default host name and the Azure OpenAI endpoint. After provisioning, publish your app code to the Web App, and set app settings if needed. App settings set by the template:
+
+- `AZURE_OPENAI_ENDPOINT` (from the provisioned account)
+- `AZURE_OPENAI_API_VERSION` (default `2024-08-01-preview`)
+- `AZURE_OPENAI_DEPLOYMENT` (parameter you provided)
+- `WEBSITES_PORT=8501`
+
+### Publish code to App Service (one-time zip deploy example)
+
+```pwsh
+$appName = "${prefix}-app"
+Compress-Archive -Path * -DestinationPath app.zip -Force
+az webapp deployment source config-zip -g $rg -n $appName --src app.zip
+```
+
+### Configure Azure OpenAI key
+
+This sample uses key-based auth by default. In production prefer Managed Identity + Azure OpenAI data-plane RBAC when available.
+
+Set the API key on your Web App (replace with your key):
+
+```pwsh
+az webapp config appsettings set -g $rg -n $appName --settings AZURE_OPENAI_API_KEY="<your-key>"
+```
+
+Alternatively, for local dev use a `.env` file (not checked in) as shown earlier.
+
+## Storage options for image input/output
+
+You can store images locally (default) or in Azure Blob Storage.
+
+1) Local filesystem (default)
+
+- App writes to `proccessing/`, `error/`, and `passed` folders under the app root.
+- No Azure configuration required.
+
+1) Azure Blob Storage (alternative)
+
+- Use the provisioned Storage Account and `images` container.
+- Recommended approaches:
+  - Mount via Web App storage mounting (SMB/Blob) and point your app paths to the mount directory.
+  - Or update `src/file_ops.py` to use the Azure Storage Blob SDK (e.g., `azure-storage-blob`) to upload/list/move images in the container.
+- Environment variables you might add:
+  - `AZURE_STORAGE_ACCOUNT` – storage account name
+  - `AZURE_STORAGE_BLOB_CONTAINER=images`
+  - `AZURE_STORAGE_CONNECTION_STRING` or use Managed Identity with RBAC (Blob Data Contributor)
+
+To install the SDK locally:
+
+```pwsh
+pip install azure-storage-blob
+```
+
+Minimal sample for Blob client using connection string:
+
+```python
+from azure.storage.blob import BlobServiceClient
+import os
+
+conn = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
+bsc = BlobServiceClient.from_connection_string(conn)
+container = bsc.get_container_client(os.getenv("AZURE_STORAGE_BLOB_CONTAINER", "images"))
+
+# upload
+with open("./proccessing/example.png", "rb") as f:
+    container.upload_blob(name="example.png", data=f, overwrite=True)
+```
+
+For production, prefer Managed Identity on the Web App and assign Blob Data Contributor on the storage account, then build the client with `DefaultAzureCredential` and a Blob URL.

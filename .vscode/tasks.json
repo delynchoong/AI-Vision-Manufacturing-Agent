@@ -4,8 +4,10 @@
 		{
 			"label": "Run Streamlit app",
 			"type": "shell",
-			"command": "streamlit",
+			"command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
 			"args": [
+				"-m",
+				"streamlit",
 				"run",
 				"app.py"
 			],
